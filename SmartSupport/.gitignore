@@ -1,0 +1,26 @@
+# Build outputs
+bin/
+obj/
+out/
+publish/
+
+# User-specific & IDE files
+.vs/
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Logs and local secrets
+*.log
+appsettings.Development.json
+secrets.json
+
+# OS files
+.DS_Store
+Thumbs.db

@@ -1,0 +1,102 @@
+<div class="card enterprise-card border-0 ai-sticky-pane">
+    <div class="card-header bg-white border-bottom px-4 py-3 d-flex justify-content-between align-items-center">
+        <div>
+            <h2 class="h5 mb-0 fw-semibold text-dark">Smart Resolution Assistant</h2>
+            <small class="text-muted">Grounded in verified historical incidents</small>
+        </div>
+        <span class="badge badge-purple-soft">Local AI</span>
+    </div>
+
+    <div class="card-body p-4">
+        @if (!string.IsNullOrWhiteSpace(DecisionFeedbackMessage))
+        {
+            <div class="alert @(IsResolvedWithoutTicket ? "alert-success" : "alert-info") small mb-3" role="alert">
+                @DecisionFeedbackMessage
+            </div>
+        }
+
+        @switch (State.Status)
+        {
+            case AiAnalysisStatus.Idle:
+                <div class="text-center py-4 px-2">
+                    <div class="ai-empty-icon mx-auto mb-3">&#x2728;</div>
+                    <p class="text-muted mb-0">
+                        Describe your issue to find similar tickets and recommended solutions.
+                    </p>
+                </div>
+                break;
+
+            case AiAnalysisStatus.Loading:
+                <div class="text-center py-5">
+                    <div class="spinner-border text-primary mb-3" role="status">
+                        <span class="visually-hidden">Analyzing issue...</span>
+                    </div>
+                    <p class="fw-medium text-dark mb-1">Analyzing ticket &amp; searching historical solutions...</p>
+                    <p class="small text-muted mb-0">Matching semantic embeddings against verified resolutions</p>
+                </div>
+                break;
+
+            case AiAnalysisStatus.Unavailable:
+                <div class="alert alert-warning border-0 small mb-0" role="alert">
+                    @State.StatusMessage
+                </div>
+                break;
+
+            case AiAnalysisStatus.Completed:
+                @if (State.Analysis is not null)
+                {
+                    <AiUnderstandingCard Analysis="State.Analysis" />
+                }
+
+                <div class="mb-3">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <h3 class="h6 mb-0 fw-semibold text-dark">Similar Resolved Tickets</h3>
+                        <span class="small text-muted">@State.SimilarTickets.Count found</span>
+                    </div>
+
+                    @if (State.SimilarTickets.Count == 0)
+                    {
+                        <div class="p-3 rounded-3 bg-light small text-muted">
+                            No historical resolved tickets met the similarity threshold.
+                        </div>
+                    }
+                    else
+                    {
+                        @foreach (var match in State.SimilarTickets)
+                        {
+                            <SimilarTicketCard SimilarTicket="match" />
+                        }
+                    }
+                </div>
+
+                @if (State.Recommendation is not null)
+                {
+                    <RecommendedSolutionCard Recommendation="State.Recommendation"
+                                             OnSolvedIssue="OnSolvedIssue"
+                                             OnIssueStillExists="OnIssueStillExists"
+                                             OnCreateTicketAnyway="OnCreateTicketAnyway" />
+                }
+                break;
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public AiPaneState State { get; set; } = AiPaneState.Idle();
+
+    [Parameter]
+    public string? DecisionFeedbackMessage { get; set; }
+
+    [Parameter]
+    public bool IsResolvedWithoutTicket { get; set; }
+
+    [Parameter]
+    public EventCallback OnSolvedIssue { get; set; }
+
+    [Parameter]
+    public EventCallback OnIssueStillExists { get; set; }
+
+    [Parameter]
+    public EventCallback OnCreateTicketAnyway { get; set; }
+}

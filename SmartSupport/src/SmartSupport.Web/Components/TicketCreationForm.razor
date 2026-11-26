@@ -1,0 +1,218 @@
+<div class="card enterprise-card border-0">
+    <div class="card-header bg-white border-bottom px-4 py-3 d-flex justify-content-between align-items-center">
+        <div>
+            <h2 class="h5 mb-0 fw-semibold text-dark">Create Support Ticket</h2>
+            <small class="text-muted">Provide issue details below. Ticket submission is always available.</small>
+        </div>
+        <span class="badge badge-primary-soft">Service Desk</span>
+    </div>
+
+    <div class="card-body p-4">
+        @if (!string.IsNullOrWhiteSpace(CreatedTicketId))
+        {
+            <div class="alert alert-success d-flex align-items-center justify-content-between mb-4" role="alert">
+                <div>
+                    <strong>Ticket Created Successfully:</strong>
+                    <span class="ms-1 fw-semibold">@CreatedTicketId</span>
+                    <div class="small mt-1">Your incident has been logged and queued for support review.</div>
+                </div>
+                <button type="button" class="btn-close" aria-label="Dismiss" @onclick="OnDismissSuccess"></button>
+            </div>
+        }
+
+        <EditForm EditContext="_editContext" OnValidSubmit="HandleValidSubmitAsync">
+            <DataAnnotationsValidator />
+
+            <div class="mb-3">
+                <label for="ticketTitle" class="form-label fw-medium">
+                    Ticket title <span class="text-danger">*</span>
+                </label>
+                <InputText id="ticketTitle"
+                           class="form-control"
+                           placeholder="e.g., Unable to log in after password reset"
+                           @bind-Value="Draft.Title" />
+                <ValidationMessage For="@(() => Draft.Title)" class="text-danger small mt-1" />
+            </div>
+
+            <div class="mb-3">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                    <label for="issueDescription" class="form-label fw-medium mb-0">
+                        Issue description <span class="text-danger">*</span>
+                    </label>
+                    <small class="text-muted">@Draft.Description.Length / 4000 characters</small>
+                </div>
+                <textarea id="issueDescription"
+                          class="form-control"
+                          rows="5"
+                          maxlength="4000"
+                          placeholder="Describe the issue, affected application or service, error message, when the problem started, business impact, and troubleshooting already attempted."
+                          value="@Draft.Description"
+                          @oninput="HandleDescriptionInputAsync"></textarea>
+                <div class="d-flex justify-content-between align-items-center mt-1">
+                    <ValidationMessage For="@(() => Draft.Description)" class="text-danger small" />
+                    <small class="text-muted">
+                        AI analysis starts automatically at 30+ characters and 5+ meaningful words.
+                    </small>
+                </div>
+            </div>
+
+            <div class="row g-3 mb-3">
+                <div class="col-md-6">
+                    <label for="category" class="form-label fw-medium">Category</label>
+                    <InputSelect id="category" class="form-select" @bind-Value="Draft.Category">
+                        <option value="">-- Select category --</option>
+                        @foreach (var category in Categories)
+                        {
+                            <option value="@category">@category</option>
+                        }
+                    </InputSelect>
+                </div>
+                <div class="col-md-6">
+                    <label for="subcategory" class="form-label fw-medium">Subcategory</label>
+                    <InputText id="subcategory"
+                               class="form-control"
+                               placeholder="e.g., SSO Authentication, Account Unlock"
+                               @bind-Value="Draft.Subcategory" />
+                </div>
+            </div>
+
+            <div class="row g-3 mb-3">
+                <div class="col-md-6">
+                    <label for="application" class="form-label fw-medium">Application / Service</label>
+                    <InputText id="application"
+                               class="form-control"
+                               placeholder="e.g., Enterprise SSO, Microsoft 365, VPN"
+                               @bind-Value="Draft.ApplicationOrService" />
+                </div>
+                <div class="col-md-6">
+                    <label for="environment" class="form-label fw-medium">Environment</label>
+                    <InputSelect id="environment" class="form-select" @bind-Value="Draft.Environment">
+                        <option value="Production">Production</option>
+                        <option value="Staging">Staging</option>
+                        <option value="UAT">UAT</option>
+                        <option value="Development">Development</option>
+                    </InputSelect>
+                </div>
+            </div>
+
+            <div class="row g-3 mb-3">
+                <div class="col-md-6">
+                    <label for="impact" class="form-label fw-medium">Business impact</label>
+                    <InputSelect id="impact" class="form-select" @bind-Value="Draft.BusinessImpact">
+                        <option value="Critical - Organization-wide outage">Critical - Organization-wide outage</option>
+                        <option value="High - Department or key workflow blocked">High - Department or key workflow blocked</option>
+                        <option value="Medium - Single user or minor workflow impact">Medium - Single user or minor workflow impact</option>
+                        <option value="Low - Minimal impact or general inquiry">Low - Minimal impact or general inquiry</option>
+                    </InputSelect>
+                </div>
+                <div class="col-md-6">
+                    <label for="urgency" class="form-label fw-medium">Urgency</label>
+                    <InputSelect id="urgency" class="form-select" @bind-Value="Draft.Urgency">
+                        <option value="Critical">Critical</option>
+                        <option value="High">High</option>
+                        <option value="Medium">Medium</option>
+                        <option value="Low">Low</option>
+                    </InputSelect>
+                </div>
+            </div>
+
+            <div class="mb-4">
+                <label for="troubleshooting" class="form-label fw-medium">Troubleshooting already attempted</label>
+                <InputTextArea id="troubleshooting"
+                               class="form-control"
+                               rows="3"
+                               placeholder="List steps already tried, restarts, error codes observed, or AI-suggested steps attempted..."
+                               @bind-Value="Draft.TroubleshootingAttempted" />
+            </div>
+
+            <div class="d-flex flex-wrap gap-2 justify-content-end pt-2 border-top">
+                <button type="button"
+                        class="btn btn-outline-secondary px-4"
+                        @onclick="OnClear"
+                        disabled="@IsSubmitting">
+                    Clear
+                </button>
+                <button type="submit"
+                        class="btn btn-primary-enterprise px-4"
+                        disabled="@IsSubmitting">
+                    @if (IsSubmitting)
+                    {
+                        <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                        <span>Creating Ticket...</span>
+                    }
+                    else
+                    {
+                        <span>Create Ticket</span>
+                    }
+                </button>
+            </div>
+        </EditForm>
+    </div>
+</div>
+
+@code {
+    private static readonly string[] Categories =
+    [
+        "Login",
+        "Password reset",
+        "Account lock",
+        "Network connectivity",
+        "VPN",
+        "Application error",
+        "Application performance",
+        "Server unavailable",
+        "Database",
+        "Software installation",
+        "Patching",
+        "Browser",
+        "Email",
+        "Access request",
+        "File-share access"
+    ];
+
+    private EditContext _editContext = default!;
+    private TicketDraft? _trackedDraft;
+
+    [Parameter, EditorRequired]
+    public TicketDraft Draft { get; set; } = new();
+
+    [Parameter]
+    public EventCallback<string> OnDescriptionChanged { get; set; }
+
+    [Parameter]
+    public EventCallback OnSubmitTicket { get; set; }
+
+    [Parameter]
+    public EventCallback OnClear { get; set; }
+
+    [Parameter]
+    public EventCallback OnDismissSuccess { get; set; }
+
+    [Parameter]
+    public bool IsSubmitting { get; set; }
+
+    [Parameter]
+    public string? CreatedTicketId { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        if (!ReferenceEquals(_trackedDraft, Draft))
+        {
+            _trackedDraft = Draft;
+            _editContext = new EditContext(Draft);
+        }
+    }
+
+    private async Task HandleDescriptionInputAsync(ChangeEventArgs e)
+    {
+        var updated = e.Value?.ToString() ?? string.Empty;
+        Draft.Description = updated;
+        _editContext.NotifyFieldChanged(FieldIdentifier.Create(() => Draft.Description));
+        await OnDescriptionChanged.InvokeAsync(updated);
+    }
+
+    private async Task HandleValidSubmitAsync()
+    {
+        await OnSubmitTicket.InvokeAsync();
+    }
+}

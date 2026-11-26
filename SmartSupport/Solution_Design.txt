@@ -1,0 +1,462 @@
+Software Design Document (SDD)
+
+Smart AI Support Ticket Portal — Phase 1 Starter Architecture
+
+Version: 1.0
+Target Platform: .NET 10 / ASP.NET Core Blazor Web App (Interactive Server)
+AI Runtime: Local Ollama REST API (qwen2.5:1.5b + nomic-embed-text)
+Estimated Length: ~10–12 formatted pages (under the 20-page limit)
+
+1. Executive Summary
+
+1.1 Purpose
+
+The Smart AI Support Ticket Portal is an enterprise IT service-desk web
+application designed to deflect preventable support tickets and accelerate
+incident triage using local, privacy-preserving AI. As a user types an issue
+description, the portal analyzes the draft, finds semantically similar resolved
+historical incidents, and presents a strictly grounded, evidence-backed
+recommended solution—without ever blocking or delaying ticket submission.
+
+1.2 Scope (Phase 1)
+
+  - Interactive Ticket Portal: Responsive Blazor Web App (InteractiveServer)
+    with a 65% ticket creation workspace and 35% sticky AI assistant pane on
+    desktop.
+  - Local AI Integration: Server-to-server HTTP communication with a local
+    Ollama instance using standard IHttpClientFactory and System.Text.Json (zero
+    third-party AI/vector SDKs).
+  - In-Memory Semantic Search: Pure C# cosine similarity matching across 22
+    synthetic historical resolved tickets backed by an ITicketRepository
+    abstraction.
+  - Strict Grounding & Resilience: Anti-hallucination prompt design, server-side
+    reference verification, debounce/cancellation control, and graceful
+    degradation when Ollama is unavailable.
+
+1.3 Non-Goals (Deferred to Phase 2)
+
+  - Persistent SQL Server storage and Entity Framework Core migrations.
+  - External vector databases (e.g., Qdrant, pgvector, SQL Server vector
+    search).
+  - Structured enterprise logging sinks (e.g., Serilog) and authentication/RBAC
+    integration.
+
+1.4 Core Architectural Principles
+
+1.  AI Assists, Never Blocks: Ticket submission (Create Ticket) must succeed
+    regardless of whether Ollama is running, slow, or misconfigured.
+2.  Evidence-Grounded Recommendations: The chat model may only synthesize
+    resolutions from verified historical tickets retrieved by the similarity
+    engine.
+3.  Server-Side AI Isolation: The browser never calls Ollama directly; all
+    inference and embedding requests traverse the ASP.NET Core backend.
+4.  Minimal Dependency Footprint: Rely strictly on the .NET 10 / ASP.NET Core
+    shared framework and Bootstrap 5 CSS.
+
+2. System Architecture & Technology Stack
+
+2.1 High-Level Component Diagram
+
++-----------------------------------------------------------------------------+
+|                        Browser (Blazor Interactive Server)                  |
+|                                                                             |
+|  [TicketCreationForm.razor]  <-->  [Home.razor]  <-->  [SmartResolutionPane]|
+|   (65% Desktop Width)              (UI State &          (35% Sticky Pane)   |
+|                                     800ms Debounce)                         |
++-----------------------------------------+-----------------------------------+
+                                          | SignalR Circuit (Server-side DOM)
++-----------------------------------------v-----------------------------------+
+|                     ASP.NET Core Application Host (.NET 10)                 |
+|                                                                             |
+|  +---------------------------+     +-------------------------------------+  |
+|  | ITicketRepository         |     | ITicketAiOrchestrator               |  |
+|  | (InMemoryTicketRepository)|     | (TicketAiOrchestrator)              |  |
+|  +-------------+-------------+     +------------------+------------------+  |
+|                |                                      |                     |
+|                |               +----------------------+------------------+  |
+|                |               v                                         v  |
+|                |   +-----------------------+             +---------------+  |
+|                |   | ISimilarTicketService |             | IOllamaService|  |
+|                |   | - Embedding Cache     | ----------> | (HttpClient   |  |
+|                |   | - Cosine Similarity   |             |  "Ollama")    |  |
+|                |   +-----------------------+             +-------+-------+  |
++------------------------------------------------------------------|----------+
+                                                                   | HTTP/JSON
+                                                     +-------------v----------+
+                                                     | Local Ollama Server    |
+                                                     | http://localhost:11434 |
+                                                     | - GET  /api/tags       |
+                                                     | - POST /api/generate   |
+                                                     | - POST /api/embed      |
+                                                     +------------------------+
+
+2.2 Technology Stack Summary
+
+| Layer                   | Choice                                             | Rationale                                                                                                              |
+| :---------------------- | :------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------- |
+| Runtime & Web Framework | .NET 10, Blazor Web App (`InteractiveServer`)      | Rich real-time UI updates over SignalR without writing custom JavaScript API clients.                                  |
+| UI & Styling            | Bootstrap 5.3 + custom `wwwroot/app.css`           | Clean enterprise responsiveness, sticky desktop pane, consistent palette (`#3546E8`, `#0EA5A4`, `#6D3BD1`, `#F5F7FB`). |
+| HTTP & Serialization    | `IHttpClientFactory`, `System.Text.Json`           | Built-in socket/connection pooling, configurable timeouts, zero extra NuGet dependencies.                              |
+| Configuration           | `IOptions<OllamaOptions>`                          | Strongly typed binding from `appsettings.json` (`Ollama` section); avoids hard-coded URLs/models.                      |
+| AI Inference            | Ollama (`qwen2.5:1.5b` + `nomic-embed-text`)       | Fully local execution; no cloud keys or external data egress.                                                          |
+| Data Access (Starter)   | `ITicketRepository` -\> `InMemoryTicketRepository` | Decouples UI and search logic from storage so EF Core + SQL Server can drop in during Phase 2.                         |
+
+3. Solution & Code Organization
+
+The solution (SmartSupport.sln) contains a single web project
+(src/SmartSupport.Web/SmartSupport.Web.csproj) structured into clear vertical
+responsibilities:
+
+  - Models/: Pure data contracts, UI state enums, and OllamaOptions.
+  - Services/: Business orchestration, Ollama REST integration, cosine
+    similarity ranking, and repository persistence.
+  - Components/:
+      - Infrastructure: App.razor, Routes.razor, _Imports.razor,
+        Layout/MainLayout.razor.
+      - Feature components: Pages/Home.razor, TicketCreationForm.razor,
+        SmartResolutionPane.razor, AiUnderstandingCard.razor,
+        SimilarTicketCard.razor, RecommendedSolutionCard.razor,
+        OllamaStatusIndicator.razor.
+  - wwwroot/: app.css enterprise theme and layout rules.
+
+3.1 Dependency Injection Lifetimes (Program.cs)
+
+| Service Interface       | Implementation             | Lifetime    | Reason                                                                                                                                                        |
+| :---------------------- | :------------------------- | :---------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ITicketRepository`     | `InMemoryTicketRepository` | `Singleton` | Preserves in-memory created tickets and sample catalog across user circuits.                                                                                  |
+| `ISimilarTicketService` | `SimilarTicketService`     | `Singleton` | Shares the historical ticket embedding cache (`ConcurrentDictionary`) across requests/users, using `IServiceScopeFactory` to resolve scoped `IOllamaService`. |
+| `IOllamaService`        | `OllamaService`            | `Scoped`    | Lightweight wrapper over named `HttpClient` `"Ollama"` per Blazor circuit/request scope.                                                                      |
+| `ITicketAiOrchestrator` | `TicketAiOrchestrator`     | `Scoped`    | Coordinates per-user analysis workflows cleanly behind a single facade for Razor components.                                                                  |
+
+4. Domain Models & Configuration Design
+
+4.1 Configuration (OllamaOptions)
+
+Bound from appsettings.json section "Ollama":
+
+  - BaseUrl: "http://localhost:11434"
+  - ChatModel: "qwen2.5:1.5b"
+  - EmbeddingModel: "nomic-embed-text"
+  - RequestTimeoutSeconds: 120 (enforced with a 10-second floor in Program.cs)
+  - MinimumSimilarityScore: 0.65
+  - MaxDisplayedTickets: 5
+
+4.2 Core Data Contracts
+
+1.  TicketDraft: Captures user-entered fields (Title, Description, Category,
+    Subcategory, ApplicationOrService, Environment, BusinessImpact, Urgency,
+    TroubleshootingAttempted) with DataAnnotations validation on Title and
+    Description. Includes Clone() to produce immutable snapshots prior to
+    asynchronous background AI execution so user typing never mutates an
+    in-flight prompt.
+2.  TicketAnalysis: Strongly typed representation of structured triage output
+    (IssueSummary, PrimarySymptom, DetectedCategory, DetectedSubcategory,
+    DetectedApplication, DetectedEnvironment, DetectedErrorCodes,
+    SuggestedImpact, SuggestedUrgency, SuggestedPriority,
+    SuggestedAssignmentGroup, SearchKeywords, ConfidenceLevel).
+3.  HistoricalTicket: Represents resolved past incidents (TicketId, Title,
+    Description, Category, Application, Environment, RootCause, Resolution,
+    ResolutionVerified, ReopenCount). Provides BuildSearchableText() to ensure
+    consistent embedding formatting.
+4.  SimilarTicket: Pairs a HistoricalTicket with its computed mathematical Score
+    and user-facing SimilarityLabel (High, Medium, Low). Raw float scores are
+    intentionally hidden from end users.
+5.  ResolutionRecommendation: Grounded guidance returned by the assistant
+    (Title, Reason, Steps, RiskLevel, RequiresAdminAccess, RequiresRestart,
+    SourceReferences).
+6.  AiPaneState: Immutable view-state model driven by AiAnalysisStatus (Idle,
+    Loading, Completed, Unavailable) and friendly StatusMessage text.
+
+5. End-to-End AI & Ticket Workflow
+
+5.1 Sequence Flow
+
+User                  Home.razor            Orchestrator         SimilarTicketService      OllamaService        Ollama API
+ |                        |                      |                         |                     |                   |
+ |-- types description -->|                      |                         |                     |                   |
+ |                        |-- cancel old CTS     |                         |                     |                   |
+ |                        |-- check >=30 chars   |                         |                     |                   |
+ |                        |   & >=5 words        |                         |                     |                   |
+ |                        |-- await Delay(800ms) |                         |                     |                   |
+ |                        |-- set Loading state  |                         |                     |                   |
+ |                        |-- AnalyzeAndRecommendAsync(snapshot, token) -->|                     |                   |
+ |                        |                      |-- IsHealthyAsync ---------------------------> |--- GET /api/tags->|
+ |                        |                      |<-- true ------------------------------------- |<-- 200 OK --------|
+ |                        |                      |                         |                     |                   |
+ |                        |                      |=== Task.WhenAll =============================>|                   |
+ |                        |                      |-- AnalyzeTicketAsync -----------------------> |-- POST /generate->|
+ |                        |                      |-- FindSimilarTicketsAsync ->|                 |                   |
+ |                        |                      |                         |-- Embed query ----->|-- POST /embed --->|
+ |                        |                      |                         |-- Ensure hist cache |                   |
+ |                        |                      |                         |-- Cosine similarity |                   |
+ |                        |                      |<-- Top <=5 matches -----|                     |                   |
+ |                        |                      |<-- TicketAnalysis ----------------------------|                   |
+ |                        |                      |                                               |                   |
+ |                        |                      |-- GenerateRecommendationAsync(matches) -----> |-- POST /generate->|
+ |                        |                      |<-- Grounded ResolutionRecommendation ---------|                   |
+ |                        |<-- AiPaneState ------|                                               |                   |
+ |                        |-- verify version &   |                                               |                   |
+ |                        |   not cancelled      |                                               |                   |
+ |<-- render AI cards ----|                      |                                               |                   |
+
+5.2 Orchestration Design (TicketAiOrchestrator)
+
+Razor components (Home.razor) delegate backend coordination exclusively to
+ITicketAiOrchestrator. Inside AnalyzeAndRecommendAsync:
+
+1.  Performs a fast pre-flight health check (GET /api/tags). If Ollama is
+    unreachable, it short-circuits immediately to AiPaneState.Unavailable().
+2.  Runs ticket analysis (AnalyzeTicketAsync) and semantic search
+    (FindSimilarTicketsAsync) concurrently via Task.WhenAll to minimize total
+    user wait time.
+3.  Passes only the retrieved SimilarTicket matches to
+    GenerateRecommendationAsync so the recommendation step is strictly
+    constrained by verified evidence.
+4.  Catches non-cancellation exceptions centrally, logs a warning, and returns
+    AiPaneState.Unavailable() without leaking stack traces to the browser.
+
+6. Debouncing, Concurrency & Stale-Response Prevention
+
+Because Blazor Interactive Server dispatches @oninput events over a persistent
+circuit, naive keystroke handling would overwhelm local LLM inference.
+Home.razor enforces four safeguards:
+
+1.  Meaningful Input Gate (MeetsAiTriggerThreshold):
+      - Trimmed description length must be >= 30 characters.
+      - Split on whitespace/punctuation (WordSeparators), at least 5 tokens must
+        have length >= 2 and contain at least one alphanumeric character. This
+        prevents trivial inputs (e.g., "a a a a a" or long whitespace) from
+        triggering inference.
+      - If the user deletes text below the threshold, any active request is
+        cancelled and the pane resets to AiAnalysisStatus.Idle.
+2.  800 ms Debounce with CancellationTokenSource:
+      - Every new input event invokes CancelPendingAnalysis(), which cancels and
+        disposes any previous _debounceCts.
+      - A fresh CancellationTokenSource waits await Task.Delay(800, cts.Token)
+        before entering Loading state or calling the orchestrator.
+3.  Monotonic Request Versioning (_latestRequestVersion):
+      - Each trigger increments long _latestRequestVersion via
+        Interlocked.Increment.
+      - Both immediately after Task.Delay and immediately after
+        AnalyzeAndRecommendAsync completes, the handler verifies requestVersion
+        == Interlocked.Read(ref _latestRequestVersion) and
+        !cts.IsCancellationRequested. Even if an HTTP call completes
+        concurrently with a new keystroke, stale AI responses can never
+        overwrite newer UI state.
+4.  Thread-Safe Historical Embedding Index (SimilarTicketService):
+      - Historical ticket embeddings are stored in a
+        ConcurrentDictionary<string, float[]>.
+      - If any historical ticket lacks a cached embedding,
+        EnsureHistoricalEmbeddingsAsync acquires a SemaphoreSlim(1, 1) lock and
+        double-checks the dictionary before calling /api/embed. This prevents
+        concurrent user sessions from redundantly re-embedding all 22 tickets
+        simultaneously, while naturally recovering if Ollama was initially
+        offline during app startup.
+
+7. Local AI Integration (OllamaService)
+
+7.1 Endpoints & Parameters
+
+| Operation               | HTTP Method & Path   | Model Config Key                             | Key Payload Options                                           |
+| :---------------------- | :------------------- | :------------------------------------------- | :------------------------------------------------------------ |
+| Health / Readiness      | `GET /api/tags`      | N/A                                          | Fast reachability check                                       |
+| Ticket Analysis         | `POST /api/generate` | `Ollama:ChatModel` (`qwen2.5:1.5b`)          | `stream: false`, `format: "json"`, `options.temperature: 0.1` |
+| Grounded Recommendation | `POST /api/generate` | `Ollama:ChatModel` (`qwen2.5:1.5b`)          | `stream: false`, `format: "json"`, `options.temperature: 0.1` |
+| Vector Embedding        | `POST /api/embed`    | `Ollama:EmbeddingModel` (`nomic-embed-text`) | `input: <text>`                                               |
+
+(Note: Standard Ollama REST APIs expose /api/generate and /api/embed; the
+service targets these live endpoints directly.)
+
+7.2 Defensive JSON Parsing & Fallbacks
+
+Small local models (such as 1.5B parameter models) can occasionally emit
+markdown wrappers or partial JSON despite format: "json". OllamaService handles
+this defensively:
+
+  - ExtractJsonObject() locates the outer { ... } JSON boundary before
+    deserialization.
+  - Deserializes with JsonSerializerOptions { PropertyNameCaseInsensitive = true
+    }.
+  - Never displays raw LLM text in the UI.
+  - If deserialization fails or returns empty/null content during ticket
+    analysis, CreateFallbackAnalysis(ticket) logs the error and populates a safe
+    TicketAnalysis derived from the user's draft fields.
+  - If deserialization fails during recommendation generation,
+    CreateGroundedFallbackRecommendation(similarTickets) surfaces the verified
+    resolution directly from the highest-scoring historical ticket.
+
+7.3 Cancellation vs. Timeout Differentiation
+
+HttpClient throws TaskCanceledException (a subclass of
+OperationCanceledException) both when the caller cancels cancellationToken and
+when HttpClient.Timeout expires. OllamaService and TicketAiOrchestrator
+explicitly distinguish:
+
+  - catch (OperationCanceledException) when
+    (cancellationToken.IsCancellationRequested) → rethrow
+    (debounce/user-initiated cancellation).
+  - Any other exception (including HttpClient timeouts) → log warning and
+    degrade gracefully to Unavailable.
+
+8. Semantic Search & Cosine Similarity Engine
+
+8.1 Searchable Document Construction
+
+Each HistoricalTicket produces a unified representation via
+BuildSearchableText():
+
+  - Title, Description, Category, Application, Environment, Root Cause, and
+    Resolution.
+  - The incoming TicketDraft constructs an aligned query string (BuildQueryText)
+    from Title, Description, Category, ApplicationOrService, and Environment.
+  - Both historical tickets and incoming drafts use the exact same configured
+    embedding model (nomic-embed-text), guaranteeing vector-space compatibility.
+
+8.2 Pure C# Cosine Similarity
+
+SimilarTicketService.ComputeCosineSimilarity(float[] a, float[] b) computes:
+
+\text{similarity}(A, B) = \frac{\sum_{i=1}^{n} A_i B_i}{\sqrt{\sum_{i=1}^{n} A_i^2} \cdot \sqrt{\sum_{i=1}^{n} B_i^2}}
+
+8.3 Vector Guardrails, Filtering & Ranking
+
+  - Dimension & Norm Guards: Vectors that are empty, mismatched in length
+    (a.Length != b.Length), or zero-norm (denominator <= double.Epsilon) are
+    rejected (null).
+  - Verification Filter: Only historical tickets with ResolutionVerified == true
+    are eligible.
+  - Threshold & Cap: Matches below Ollama:MinimumSimilarityScore (0.65) are
+    excluded. Remaining candidates are ordered descending by Score, tie-broken
+    ascending by ReopenCount (preferring cleaner resolutions), and truncated to
+    Ollama:MaxDisplayedTickets (5).
+  - Human-Friendly Labels:
+      - High: score >= 0.82
+      - Medium: score >= 0.70
+      - Low: score >= MinimumSimilarityScore (0.65)
+  - Metric Separation: Mathematical similarity (High/Medium/Low) is presented
+    separately from TicketAnalysis.ConfidenceLevel, avoiding misleading users
+    with raw cosine floats as "AI confidence."
+
+9. Grounding & Anti-Hallucination Design
+
+To prevent the LLM from inventing risky commands, registry edits, URLs, or SQL
+statements:
+
+1.  Zero-Match Short-Circuit: If similarTickets.Count == 0,
+    GenerateRecommendationAsync does not invoke the chat model. It
+    deterministically returns "No verified workaround" with empty steps and
+    empty SourceReferences.
+2.  Evidence-Only Prompting: When matches exist, only structured evidence blocks
+    are injected:
+    SOURCE: INC-1001
+    ROOT CAUSE:
+    <verified root cause>
+    VERIFIED RESOLUTION:
+    <verified resolution>
+    Accompanied by explicit negative constraints forbidding invented
+    troubleshooting instructions, commands, config values, URLs, registry edits,
+    SQL statements, or security changes.
+3.  Server-Side Source Reference Verification: After deserializing
+    ResolutionRecommendation, OllamaService filters SourceReferences against the
+    exact TicketId set of the retrieved similarTickets (allowedIds), discarding
+    any hallucinated ticket IDs. If the model omitted references, it falls back
+    to the top 1–2 matched ticket IDs.
+
+10. Failure Modes & Graceful Degradation Matrix
+
+| Failure Scenario               | Detection Mechanism                                                        | System Behavior                                                               | User Experience                                                                                                     |
+| :----------------------------- | :------------------------------------------------------------------------- | :---------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------ |
+| Ollama not installed / stopped | `GET /api/tags` throws `HttpRequestException`                              | `IsHealthyAsync` returns `false`; orchestrator returns `Unavailable`          | Banner: *"Smart recommendations are temporarily unavailable. You can still create and submit your support ticket."* |
+| Wrong Ollama URL / Port        | `HttpRequestException` or DNS failure                                      | Same as above                                                                 | Same warning banner; `Create Ticket` remains enabled.                                                               |
+| Model not pulled (`404`)       | `EnsureSuccessStatusCode()` fails on `/api/generate` or `/api/embed`       | Orchestrator catches exception, logs warning, returns `Unavailable`           | Same warning banner; no stack trace exposed.                                                                        |
+| Inference timeout              | `TaskCanceledException` where `!cancellationToken.IsCancellationRequested` | Orchestrator catches timeout and returns `Unavailable`                        | Same warning banner; form state preserved.                                                                          |
+| Malformed / empty AI JSON      | `ExtractJsonObject` null or `JsonException`                                | Logs error; returns fallback `TicketAnalysis` or top-ticket grounded fallback | Clean structured UI without raw JSON artifacts.                                                                     |
+| User keeps typing (\< 800 ms)  | `CancellationTokenSource.Cancel()` + `_latestRequestVersion` check         | Old task aborted/ignored cleanly                                              | No UI flicker or stale results overwriting newer input.                                                             |
+
+11. UI / UX & Interactive Decision Flow
+
+11.1 Responsive Layout (Home.razor & app.css)
+
+  - Desktop (>= 992px): col-lg-8 (~66.7%) left form section and col-lg-4
+    (~33.3%) sticky right assistant pane (position: sticky; top: 1.25rem).
+  - Mobile / Tablet (< 992px): Standard Bootstrap grid stacking (form above
+    assistant).
+  - Enterprise Palette: Primary #3546E8, Teal accent #0EA5A4, Purple accent
+    #6D3BD1, canvas #F5F7FB, elevated white cards (border-radius: 14px, soft
+    shadow).
+
+11.2 Live Character Counter & Form Binding (TicketCreationForm.razor)
+
+  - Uses EditForm with EditContext and DataAnnotationsValidator.
+  - The description <textarea> wires @oninput directly to
+    HandleDescriptionInputAsync, updating Draft.Description, notifying
+    EditContext for validation, refreshing the live character counter (N / 4000
+    characters), and notifying Home.razor to reset/start the 800 ms debounce
+    timer.
+
+11.3 User Decision Outcomes (SmartResolutionPane.razor & Home.razor)
+
+  - "This solved my issue": Displays "Your issue appears to be resolved. No
+    support ticket was created." No ticket is persisted.
+  - "Issue still exists": Preserves the user's draft, displays guidance, and
+    automatically appends [AI Summary], [Similar Ticket References], and
+    [Attempted AI Resolution] into Draft.TroubleshootingAttempted (guarded
+    against duplicate appending if clicked multiple times) so the service desk
+    engineer receives full context.
+  - "Create ticket anyway": Immediately invokes HandleCreateTicketAsync,
+    generating an INC-YYYYMMDD-0001-formatted ticket ID and displaying the green
+    confirmation banner.
+
+12. Data Persistence & Phase 2 Evolution Path
+
+12.1 Current In-Memory Repository (InMemoryTicketRepository)
+
+  - Implements ITicketRepository with GetResolvedTicketsAsync and
+    CreateTicketAsync.
+  - Ships with 22 synthetic historical tickets (INC-1001–INC-1022) covering
+    all 15 categories, including 4 distinct root-cause variants for "Unable to
+    log in after password reset" (cached Windows credentials, AD account
+    lockout, expired app session, incorrect auth domain) alongside unrelated
+    infrastructure/app tickets.
+  - Uses Interlocked.Increment and ConcurrentBag for thread-safe ticket creation
+    (INC-YYYYMMDD-0001).
+
+12.2 Phase 2 SQL Server & Enterprise Readiness Roadmap
+
+Because repository and similarity logic sit behind ITicketRepository and
+ISimilarTicketService:
+
+1.  Database Persistence: Introduce SqlTicketRepository : ITicketRepository
+    backed by EF Core + SQL Server without touching Razor components or
+    TicketAiOrchestrator.
+2.  Precomputed Embeddings: Persist float[] embeddings alongside resolved
+    tickets in SQL Server (using SQL Server vector support or a dedicated vector
+    index), replacing the in-memory ConcurrentDictionary warm-up inside
+    SimilarTicketService.
+3.  Enterprise Observability & Auth: Add Serilog structured sinks, OpenTelemetry
+    tracing around Ollama latencies, and Microsoft Entra ID authentication to
+    populate ticket requestor metadata automatically.
+
+13. Security, Privacy & Deployment
+
+  - Data Residency: All prompts, ticket descriptions, and embeddings remain on
+    localhost:11434 (or an internal Ollama container) with zero external AI API
+    calls.
+  - No Raw Secret/Trace Leakage: Exceptions are logged server-side via
+    ILogger<T>, while users only see sanitized, actionable messages.
+  - Containerized AI (docker-compose.yml): Runs ollama/ollama:latest with
+    persistent volume ollama_data:/root/.ollama on port 11434. Models
+    (qwen2.5:1.5b and nomic-embed-text) are pulled explicitly post-startup so
+    container startup remains fast and deterministic.
+
+14. Verification & Test Strategy
+
+| Test Category                | What to Verify                                                         | Expected Outcome                                                                                                         |
+| :--------------------------- | :--------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------- |
+| **Build & DI Validation**    | `dotnet restore && dotnet build`                                       | Zero errors; all scoped/singleton services resolve cleanly at startup.                                                   |
+| **Debounce & Cancellation**  | Rapidly type 60+ chars with \< 400 ms pauses                           | Only one `/api/generate` + `/api/embed` cycle fires 800 ms after typing stops.                                           |
+| **Stale Response Guard**     | Trigger analysis, then immediately alter description while Ollama runs | First response is discarded by `_latestRequestVersion`; only newest result renders.                                      |
+| **Semantic Accuracy**        | Enter *"Unable to log in after password reset"* details                | Top similar tickets surface `INC-1001` through `INC-1004` with grounded steps and valid `SourceReferences`.              |
+| **Resilience (Ollama Down)** | Stop Ollama container/service and submit a ticket                      | Status indicator shows offline; assistant shows friendly unavailable banner; `Create Ticket` succeeds with `INC-...` ID. |
+| **User Decision Loops**      | Click `"This solved my issue"` vs. `"Issue still exists"`              | First suppresses ticket creation; second appends AI summary/references/steps to `TroubleshootingAttempted`.              |
+

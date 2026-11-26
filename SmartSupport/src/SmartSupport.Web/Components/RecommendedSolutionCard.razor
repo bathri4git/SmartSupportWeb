@@ -1,0 +1,68 @@
+<div class="card border-0 recommendation-card rounded-3">
+    <div class="card-body p-3">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <h3 class="h6 mb-0 fw-semibold text-teal-accent">Recommended Solution</h3>
+            <span class="badge bg-light text-dark border">Risk: @Recommendation.RiskLevel</span>
+        </div>
+
+        <h4 class="h6 fw-semibold text-dark mb-1">@Recommendation.Title</h4>
+
+        @if (!string.IsNullOrWhiteSpace(Recommendation.Reason))
+        {
+            <p class="small text-muted mb-2">@Recommendation.Reason</p>
+        }
+
+        @if (Recommendation.Steps.Count > 0)
+        {
+            <ol class="small ps-3 mb-3">
+                @foreach (var step in Recommendation.Steps)
+                {
+                    <li class="mb-1">@step</li>
+                }
+            </ol>
+        }
+
+        @if (Recommendation.SourceReferences.Count > 0)
+        {
+            <div class="small mb-3">
+                <span class="text-muted fw-medium">Source references:</span>
+                @foreach (var source in Recommendation.SourceReferences)
+                {
+                    <span class="badge bg-light text-dark border ms-1">@source</span>
+                }
+            </div>
+        }
+
+        <div class="d-grid gap-2">
+            <button type="button"
+                    class="btn btn-teal-enterprise btn-sm fw-medium"
+                    @onclick="OnSolvedIssue">
+                This solved my issue
+            </button>
+            <button type="button"
+                    class="btn btn-outline-warning btn-sm fw-medium text-dark"
+                    @onclick="OnIssueStillExists">
+                Issue still exists
+            </button>
+            <button type="button"
+                    class="btn btn-outline-primary btn-sm fw-medium"
+                    @onclick="OnCreateTicketAnyway">
+                Create ticket anyway
+            </button>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public ResolutionRecommendation Recommendation { get; set; } = new();
+
+    [Parameter]
+    public EventCallback OnSolvedIssue { get; set; }
+
+    [Parameter]
+    public EventCallback OnIssueStillExists { get; set; }
+
+    [Parameter]
+    public EventCallback OnCreateTicketAnyway { get; set; }
+}

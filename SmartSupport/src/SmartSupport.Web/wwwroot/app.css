@@ -1,0 +1,151 @@
+:root {
+    --portal-primary: #3546E8;
+    --portal-teal: #0EA5A4;
+    --portal-purple: #6D3BD1;
+    --portal-bg: #F5F7FB;
+    --portal-card: #FFFFFF;
+}
+
+html, body {
+    background-color: var(--portal-bg);
+    color: #1E293B;
+    font-family: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    min-height: 100vh;
+}
+
+.portal-shell {
+    min-height: 100vh;
+    background-color: var(--portal-bg);
+}
+
+.portal-navbar {
+    background-color: var(--portal-card);
+    border-bottom: 1px solid #E2E8F0;
+}
+
+.brand-badge {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, var(--portal-primary), var(--portal-purple));
+    color: #FFFFFF;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    letter-spacing: 0.5px;
+}
+
+.enterprise-card {
+    background-color: var(--portal-card);
+    border-radius: 14px;
+    box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
+    overflow: hidden;
+}
+
+.btn-primary-enterprise {
+    background-color: var(--portal-primary);
+    border-color: var(--portal-primary);
+    color: #FFFFFF;
+    font-weight: 500;
+}
+
+.btn-primary-enterprise:hover,
+.btn-primary-enterprise:focus {
+    background-color: #2938C7;
+    border-color: #2938C7;
+    color: #FFFFFF;
+}
+
+.btn-teal-enterprise {
+    background-color: var(--portal-teal);
+    border-color: var(--portal-teal);
+    color: #FFFFFF;
+}
+
+.btn-teal-enterprise:hover,
+.btn-teal-enterprise:focus {
+    background-color: #0B8B8A;
+    border-color: #0B8B8A;
+    color: #FFFFFF;
+}
+
+.badge-primary-soft {
+    background-color: rgba(53, 70, 232, 0.12);
+    color: var(--portal-primary);
+}
+
+.badge-teal-soft {
+    background-color: rgba(14, 165, 164, 0.14);
+    color: #0F766E;
+}
+
+.badge-purple-soft {
+    background-color: rgba(109, 59, 209, 0.12);
+    color: var(--portal-purple);
+}
+
+.text-purple-accent {
+    color: var(--portal-purple);
+}
+
+.text-teal-accent {
+    color: var(--portal-teal);
+}
+
+.recommendation-card {
+    background-color: #F8FAFC;
+    border: 1px solid rgba(14, 165, 164, 0.3) !important;
+}
+
+.similar-ticket-card {
+    border-color: #E2E8F0 !important;
+    transition: border-color 0.15s ease;
+}
+
+.similar-ticket-card:hover {
+    border-color: rgba(53, 70, 232, 0.4) !important;
+}
+
+.ai-empty-icon {
+    width: 48px;
+    height: 48px;
+    border-radius: 12px;
+    background: rgba(109, 59, 209, 0.1);
+    color: var(--portal-purple);
+    font-size: 1.35rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.status-pill {
+    border: 1px solid #E2E8F0;
+    background-color: #F8FAFC;
+}
+
+.status-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    display: inline-block;
+}
+
+.status-online .status-dot {
+    background-color: #16A34A;
+}
+
+.status-offline .status-dot {
+    background-color: #D97706;
+}
+
+.status-checking .status-dot {
+    background-color: var(--portal-primary);
+}
+
+@media (min-width: 992px) {
+    .ai-sticky-pane {
+        position: sticky;
+        top: 1.25rem;
+    }
+}

@@ -1,0 +1,202 @@
+@page "/"
+@implements IDisposable
+@inject ITicketAiOrchestrator Orchestrator
+@inject ITicketRepository TicketRepository
+
+<PageTitle>Smart AI Support Ticket Portal</PageTitle>
+
+<div class="row g-4 align-items-start">
+    <section class="col-lg-8">
+        <TicketCreationForm Draft="_draft"
+                            IsSubmitting="_isSubmitting"
+                            CreatedTicketId="_createdTicketId"
+                            OnDescriptionChanged="HandleDescriptionChangedAsync"
+                            OnSubmitTicket="HandleCreateTicketAsync"
+                            OnClear="HandleClear"
+                            OnDismissSuccess="() => _createdTicketId = null" />
+    </section>
+
+    <aside class="col-lg-4">
+        <SmartResolutionPane State="_aiState"
+                             DecisionFeedbackMessage="_decisionMessage"
+                             IsResolvedWithoutTicket="_resolvedWithoutTicket"
+                             OnSolvedIssue="HandleSolvedIssue"
+                             OnIssueStillExists="HandleIssueStillExists"
+                             OnCreateTicketAnyway="HandleCreateTicketAsync" />
+    </aside>
+</div>
+
+@code {
+    private static readonly char[] WordSeparators =
+        [' ', '\t', '\r', '\n', '.', ',', ';', ':', '!', '?', '(', ')', '[', ']', '"', '\''];
+
+    private TicketDraft _draft = new();
+    private AiPaneState _aiState = AiPaneState.Idle();
+
+    private CancellationTokenSource? _debounceCts;
+    private long _latestRequestVersion;
+
+    private bool _isSubmitting;
+    private string? _createdTicketId;
+    private string? _decisionMessage;
+    private bool _resolvedWithoutTicket;
+
+    private async Task HandleDescriptionChangedAsync(string description)
+    {
+        CancelPendingAnalysis();
+        _decisionMessage = null;
+        _resolvedWithoutTicket = false;
+
+        if (!MeetsAiTriggerThreshold(description))
+        {
+            Interlocked.Increment(ref _latestRequestVersion);
+            _aiState = AiPaneState.Idle();
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _debounceCts = cts;
+        var requestVersion = Interlocked.Increment(ref _latestRequestVersion);
+
+        try
+        {
+            await Task.Delay(800, cts.Token);
+
+            if (cts.IsCancellationRequested || requestVersion != Interlocked.Read(ref _latestRequestVersion))
+            {
+                return;
+            }
+
+            _aiState = AiPaneState.Loading();
+            StateHasChanged();
+
+            var snapshot = _draft.Clone();
+            var result = await Orchestrator.AnalyzeAndRecommendAsync(snapshot, cts.Token);
+
+            if (cts.IsCancellationRequested || requestVersion != Interlocked.Read(ref _latestRequestVersion))
+            {
+                return;
+            }
+
+            _aiState = result;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private async Task HandleCreateTicketAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_draft.Title) || string.IsNullOrWhiteSpace(_draft.Description))
+        {
+            _decisionMessage = "Please fill in both Ticket title and Issue description to submit.";
+            _resolvedWithoutTicket = false;
+            return;
+        }
+
+        _isSubmitting = true;
+        try
+        {
+            _createdTicketId = await TicketRepository.CreateTicketAsync(_draft);
+            _decisionMessage = null;
+            _resolvedWithoutTicket = false;
+        }
+        finally
+        {
+            _isSubmitting = false;
+        }
+    }
+
+    private void HandleSolvedIssue()
+    {
+        _resolvedWithoutTicket = true;
+        _decisionMessage = "Your issue appears to be resolved. No support ticket was created.";
+    }
+
+    private void HandleIssueStillExists()
+    {
+        _resolvedWithoutTicket = false;
+        _decisionMessage = "The suggested solution did not resolve the issue. You can continue creating the ticket, and the troubleshooting details will be included automatically.";
+
+        var notes = new List<string>();
+        if (!string.IsNullOrWhiteSpace(_aiState.Analysis?.IssueSummary))
+        {
+            notes.Add($"[AI Summary] {_aiState.Analysis.IssueSummary}");
+        }
+
+        if (_aiState.SimilarTickets.Count > 0)
+        {
+            var refs = string.Join(", ", _aiState.SimilarTickets.Select(t => t.Ticket.TicketId));
+            notes.Add($"[Similar Ticket References] {refs}");
+        }
+
+        if (_aiState.Recommendation is not null && !string.IsNullOrWhiteSpace(_aiState.Recommendation.Title))
+        {
+            var steps = _aiState.Recommendation.Steps.Count > 0
+                ? string.Join(" | ", _aiState.Recommendation.Steps)
+                : _aiState.Recommendation.Title;
+            notes.Add($"[Attempted AI Resolution] {_aiState.Recommendation.Title}: {steps}");
+        }
+
+        var appendedBlock = string.Join(Environment.NewLine, notes);
+        if (!string.IsNullOrWhiteSpace(appendedBlock) &&
+            !_draft.TroubleshootingAttempted.Contains("[Attempted AI Resolution]", StringComparison.Ordinal))
+        {
+            _draft.TroubleshootingAttempted = string.IsNullOrWhiteSpace(_draft.TroubleshootingAttempted)
+                ? appendedBlock
+                : $"{_draft.TroubleshootingAttempted.TrimEnd()}{Environment.NewLine}{Environment.NewLine}{appendedBlock}";
+        }
+    }
+
+    private void HandleClear()
+    {
+        CancelPendingAnalysis();
+        Interlocked.Increment(ref _latestRequestVersion);
+
+        _draft = new TicketDraft();
+        _aiState = AiPaneState.Idle();
+        _createdTicketId = null;
+        _decisionMessage = null;
+        _resolvedWithoutTicket = false;
+    }
+
+    private static bool MeetsAiTriggerThreshold(string? description)
+    {
+        if (string.IsNullOrWhiteSpace(description) || description.Trim().Length < 30)
+        {
+            return false;
+        }
+
+        var meaningfulWordCount = description
+            .Split(WordSeparators, StringSplitOptions.RemoveEmptyEntries)
+            .Count(word => word.Length >= 2 && word.Any(char.IsLetterOrDigit));
+
+        return meaningfulWordCount >= 5;
+    }
+
+    private void CancelPendingAnalysis()
+    {
+        if (_debounceCts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _debounceCts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            _debounceCts.Dispose();
+            _debounceCts = null;
+        }
+    }
+
+    public void Dispose()
+    {
+        CancelPendingAnalysis();
+    }
+}

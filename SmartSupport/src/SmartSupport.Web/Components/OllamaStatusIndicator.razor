@@ -1,0 +1,54 @@
+@inject ITicketAiOrchestrator Orchestrator
+
+<div class="d-inline-flex align-items-center gap-2 px-3 py-1 rounded-pill status-pill @( _isChecking ? "status-checking" : _isHealthy ? "status-online" : "status-offline")">
+    <span class="status-dot"></span>
+    <span class="small fw-medium">
+        @if (_isChecking)
+        {
+            <text>Checking Local AI...</text>
+        }
+        else if (_isHealthy)
+        {
+            <text>Ollama AI Connected</text>
+        }
+        else
+        {
+            <text>Ollama AI Offline (Ticket Submission Ready)</text>
+        }
+    </span>
+    <button type="button"
+            class="btn btn-link btn-sm p-0 ms-1 text-decoration-none"
+            title="Refresh Ollama connection status"
+            @onclick="CheckHealthAsync"
+            disabled="@_isChecking">
+        &#x21bb;
+    </button>
+</div>
+
+@code {
+    private bool _isChecking = true;
+    private bool _isHealthy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await CheckHealthAsync();
+    }
+
+    private async Task CheckHealthAsync()
+    {
+        _isChecking = true;
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            _isHealthy = await Orchestrator.CheckHealthAsync(cts.Token);
+        }
+        catch
+        {
+            _isHealthy = false;
+        }
+        finally
+        {
+            _isChecking = false;
+        }
+    }
+}
